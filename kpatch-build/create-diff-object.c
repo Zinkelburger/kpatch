@@ -1746,6 +1746,30 @@ static bool kpatch_has_changed_ancestor(struct symbol *sym)
 	return false;
 }
 
+/*
+ * A child function without a profiling call (*.cold) can jump back into its
+ * parent.  If the parent has changed, the child must be included with it, even
+ * if the child is the same.  Otherwise the new parent would use the original
+ * child, which returns to the original parent.
+ */
+static void kpatch_mark_children_changed(struct kpatch_elf *kelf)
+{
+	struct symbol *sym, *child;
+
+	list_for_each_entry(sym, &kelf->symbols, list) {
+		if (sym->status != SAME)
+			continue;
+
+		for (child = sym; child->parent && !child->has_func_profiling;
+		     child = child->parent) {
+			if (child->parent->status == CHANGED) {
+				sym->status = CHANGED;
+				break;
+			}
+		}
+	}
+}
+
 static void kpatch_check_func_profiling_calls(struct kpatch_elf *kelf)
 {
 	struct symbol *sym;
@@ -4531,6 +4555,7 @@ int main(int argc, char *argv[])
 	kpatch_compare_correlated_elements(kelf_patched);
 	kpatch_mark_ignored_functions_same(kelf_patched);
 	kpatch_mark_ignored_sections_same(kelf_patched);
+	kpatch_mark_children_changed(kelf_patched);
 	kpatch_check_func_profiling_calls(kelf_patched);
 	kpatch_elf_teardown(kelf_orig);
 	kpatch_elf_free(kelf_orig);
